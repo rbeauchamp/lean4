@@ -100,7 +100,7 @@ def ensureEqnReservedNamesAvailable (declName : Name) : CoreM Unit := do
 /--
 Ensures that `f.eq_def`, `f.unfold` and `f.eq_<idx>` are reserved names if `f` is a safe definition.
 -/
-builtin_initialize registerReservedNamePredicate fun env n => Id.run do
+builtin_initialize registerReservedNamePredicate isEqnLikeSuffix fun env n => Id.run do
   if let some (declName, suffix) := declFromEqLikeName env n then
     -- The reserved name predicate has to be precise, as `resolveExact`
     -- will believe it. So make sure that `n` is exactly the name we expect,
@@ -235,9 +235,10 @@ private def registerEqnThms (declName : Name) (eqThms : Array Name) : CoreM Unit
   }
 
 /--
-Equation theorems are generated on demand, check whether they were generated in an imported file.
+Returns the equation theorems of `declName` if they are already in the environment, which includes
+those generated on demand in an imported file.
 -/
-private partial def alreadyGenerated? (declName : Name) : MetaM (Option (Array Name)) := do
+partial def alreadyGenerated? (declName : Name) : MetaM (Option (Array Name)) := do
   let env ← getEnv
   let eq1 := mkEqLikeNameFor env declName eqn1ThmSuffix
   if env.contains eq1 then
@@ -321,25 +322,25 @@ def registerGetUnfoldEqnFn (f : GetUnfoldEqnFn) : IO Unit := do
 
 /--
 Returns an "unfold" theorem (`f.eq_def`) for the given declaration.
-By default, we do not create unfold theorems for nonrecursive definitions.
-You can use `nonRec := true` to override this behavior.
+By default, the result is `none` for nonrecursive definitions, even if their unfold theorem already
+exists. You can use `nonRec := true` to override this behavior.
 -/
 def getUnfoldEqnFor? (declName : Name) (nonRec := false) : MetaM (Option Name) := withLCtx {} {} do
   let unfoldName := mkEqLikeNameFor (← getEnv) declName unfoldThmSuffix
   let r? ← withoutExporting do
-    let env := (← getEnv)
-
-    if env.contains unfoldName then
-      return some unfoldName
     if (← shouldGenerateEqnThms declName) then
       if (← isRecursiveDefinition declName) then
+        if (← getEnv).contains unfoldName then
+          return some unfoldName
         for f in (← getUnfoldEqnFnsRef.get) do
           if let some r ← f declName then
             return some r
-      else
-        if nonRec then
-          let name := mkEqLikeNameFor (← getEnv) declName unfoldThmSuffix
-          return (← mkSimpleEqThm declName name)
+      else if nonRec then
+        -- An existing theorem must not be returned for `nonRec := false`: whether another caller
+        -- has realized it yet, and whether that realization is visible here, is arbitrary.
+        if (← getEnv).contains unfoldName then
+          return some unfoldName
+        return (← mkSimpleEqThm declName unfoldName)
     return none
   if let some r := r? then
     unless r == unfoldName do
