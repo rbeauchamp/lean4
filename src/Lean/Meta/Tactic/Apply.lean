@@ -39,7 +39,7 @@ private def throwApplyError {α} (mvarId : MVarId)
     return m!"could not unify the {conclusion} of {term?.getD "the term"}{indentExpr conclusionType}\n\
       with the goal{indentExpr targetType}{note}{← mkUnfoldAxiomsNote conclusionType targetType}"
 
-def synthAppInstances (tacticName : Name) (mvarId : MVarId) (mvarsNew : Array Expr) (binderInfos : Array BinderInfo)
+def synthAppInstances (tacticName : Name) (mvarId? : Option MVarId) (mvarsNew : Array Expr) (binderInfos : Array BinderInfo)
     (synthAssignedInstances : Bool) (allowSynthFailures : Bool) : MetaM Unit := do
   let mut todo := #[]
   -- Collect metavariables to synthesize
@@ -95,7 +95,7 @@ where
         unless (← isDefEq mvar mvarVal) do
           -- There is no point in trying again for this kind of failure
           unless allowSynthFailures do
-            throwTacticEx tacticName mvarId "failed to assign synthesized instance"
+            throwTacticEx tacticName mvarId? "failed to assign synthesized instance"
     if let some ex := ex? then
       if progressAfterEx then
         return postponed
@@ -297,7 +297,8 @@ def exfalso (mvarId : MVarId) : MetaM MVarId :=
 /--
 Apply the `n`-th constructor of the target type,
 checking that it is an inductive type,
-and that there are the expected number of constructors.
+that there are the expected number of constructors,
+and that the constructor is not a private one that is inaccessible in the current context.
 -/
 def nthConstructor
     (name : Name) (idx : Nat) (expected? : Option Nat := none) (goal : MVarId) :
@@ -311,7 +312,10 @@ def nthConstructor
           throwTacticEx name goal
             s!"{name} tactic works for inductive types with exactly {e} constructors"
         if h : idx < ival.ctors.length then
-          goal.apply <| mkConst ival.ctors[idx] us
+          let ctor := ival.ctors[idx]
+          if (← isInaccessiblePrivateName ctor) then
+            throwTacticEx name goal m!"constructor `{.ofConstName ctor}` is marked as private"
+          goal.apply <| mkConst ctor us
         else
           throwTacticEx name goal s!"index {idx} out of bounds, only {ival.ctors.length} constructors"
 

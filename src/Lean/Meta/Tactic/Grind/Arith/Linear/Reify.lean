@@ -19,7 +19,7 @@ def isSMulIntInst (struct : Struct) (inst : Expr) : Bool :=
 def isSMulNatInst (struct : Struct) (inst : Expr) : Bool :=
   isSameExpr struct.nsmulFn.appArg! inst
 def isHomoMulInst (struct : Struct) (inst : Expr) : Bool :=
-  if let some homomulFn := struct.homomulFn? then isSameExpr homomulFn inst else false
+  if let some homomulFn := struct.homomulFn? then isSameExpr homomulFn.appArg! inst else false
 def isHSMulIntInst (struct : Struct) (inst : Expr) : Bool :=
   if let some smulFn := struct.zsmulFn? then isSameExpr smulFn.appArg! inst else false
 def isHSMulNatInst (struct : Struct) (inst : Expr) : Bool :=
@@ -34,8 +34,9 @@ def reportInstIssue (e : Expr) : GoalM Unit := do
 
 private def assertNatCastNonneg (a : Expr) : LinearM Unit := do
   let s ← getStruct
+  let some lawfulOrderLTInst := s.lawfulOrderLTInst? | return ()
   let h := mkApp8 (mkConst ``Grind.OrderedRing.natCast_nonneg [s.u]) s.type s.ringInst?.get!
-    s.leInst?.get! s.ltInst?.get! s.lawfulOrderLTInst?.get! s.isPreorderInst?.get! s.orderedRingInst?.get! a
+    s.leInst?.get! s.ltInst?.get! lawfulOrderLTInst s.isPreorderInst?.get! s.orderedRingInst?.get! a
   addNewRawFact h (← inferType h) (← getGeneration a) (.ematch (.decl ``Grind.OrderedRing.natCast_nonneg)) .other
 
 /--

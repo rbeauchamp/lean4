@@ -7,12 +7,12 @@ module
 prelude
 public import Lean.Elab.Deriving.Basic
 public import Lean.Elab.PreDefinition.Main
-import all Lean.Elab.ErrorUtils
+import Lean.Elab.ErrorUtils
 public section
 namespace Lean.Elab
 open Lean.Parser.Term
 
-open Language
+open Language Internal.ErrorUtils
 
 builtin_initialize
   registerTraceClass `Meta.instantiateMVars
@@ -563,17 +563,22 @@ private def elabFunValues (headers : Array DefViewElabHeader) (vars : Array Expr
             let type ← instantiateMVars type
             Meta.check type
         if Linter.getLinterValue linter.unusedSectionVars (← Linter.getLinterOptions) && !header.type.hasSorry && !val.hasSorry then
-          let unusedVars ← vars.filterMapM fun var => do
+          let mut used := collectFVars {} header.type
+          for var in vars do
+            used := collectFVars used (← var.fvarId!.getType)
+          let mut unused ← vars.filterM fun var => do
+            return !sc.includedVars.contains (← var.fvarId!.getUserName) &&
+              !used.fvarSet.contains var.fvarId!
+          -- The proof term is usually much larger than its type, so only walk it when needed.
+          unless unused.isEmpty do
+            used := collectFVars used val
+            unused := unused.filter (!used.fvarSet.contains ·.fvarId!)
+          let unusedVars ← unused.mapM fun var => do
             let varDecl ← var.fvarId!.getDecl
-            return if sc.includedVars.contains varDecl.userName ||
-                header.type.containsFVar var.fvarId! || val.containsFVar var.fvarId! ||
-                (← vars.anyM (fun v => return (← v.fvarId!.getType).containsFVar var.fvarId!)) then
-              none
+            return if varDecl.userName.hasMacroScopes && varDecl.binderInfo.isInstImplicit then
+              m!"[{varDecl.type}]"
             else
-              if varDecl.userName.hasMacroScopes && varDecl.binderInfo.isInstImplicit then
-                some m!"[{varDecl.type}]"
-              else
-                some m!"{var}"
+              m!"{var}"
           if unusedVars.size > 0 then
             Linter.logLint linter.unusedSectionVars header.ref
               m!"automatically included section variable(s) unused in theorem `{header.declName}`:\
@@ -1224,6 +1229,9 @@ where
     withSaveInfoContext do  -- save adjusted env in info tree
     let headers ← elabHeaders views expandedDeclIds bodyPromises tacPromises
     let headers ← levelMVarToParamHeaders views headers
+    for header in headers do
+      let info : DeclValueInfo := { header with isProof := (← isProp header.type) }
+      pushInfoLeaf <| .ofCustomInfo { stx := header.value, value := .mk info }
 
     -- Now that we have elaborated types, default data instances to `[instance_reducible]`. This
     -- should happen before attribute application as `[instance]` will check for it.
@@ -1528,7 +1536,7 @@ def elabMutualDef (ds : Array Syntax) : CommandElabM Unit := do
   let mut reusedAllHeaders := true
   for h : i in *...ds.size, headerPromise in headerPromises do
     let d := ds[i]
-    let modifiers ← elabModifiers ⟨d[0]⟩
+    let modifiers ← elabModifiers ⟨d[0]⟩ (isExample := d[1].isOfKind ``Parser.Command.example)
     if ds.size > 1 && modifiers.isNonrec then
       throwErrorAt d "invalid use of 'nonrec' modifier in 'mutual' block"
     let mut view ←
